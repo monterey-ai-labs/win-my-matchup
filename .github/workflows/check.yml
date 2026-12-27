@@ -1,0 +1,9 @@
+name: Check
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  check:
+    uses: monterey-ai-labs/.github/.github/workflows/check.yml@main
