@@ -134,6 +134,80 @@ const teams = [
   ] },
 ]
 
+// Made-up scores for weeks 1 to 15, one row for each team. They add up to the
+// records and points above.
+const season = [
+  [116.6, 116, 114.9, 122.4, 122.1, 114.9, 126.1, 80.1, 64.4, 72.7, 93.8, 134.7, 113.6, 93.7, 107],
+  [129.4, 104.3, 90.7, 104.9, 108.4, 118.9, 100.5, 113.9, 119.3, 104.1, 114.1, 122.1, 142.7, 73.7, 130],
+  [102, 107.3, 84.6, 107.4, 113.8, 97.1, 76.2, 83.5, 132.6, 98.8, 114.2, 112.4, 119.1, 105.2, 136.8],
+  [141.3, 125.6, 94.9, 90.1, 100.7, 94.1, 117.6, 91.7, 118.3, 60.4, 62.2, 87.5, 113.9, 104.8, 96.9],
+  [105.7, 80.6, 129.5, 123.4, 105.9, 115.4, 101.8, 86.7, 115.8, 131.5, 141, 113.5, 84.1, 67.3, 117.8],
+  [127.8, 108, 103.7, 86.5, 115.8, 123.8, 123.4, 101.5, 97.8, 97.4, 109.4, 104.1, 88.5, 101.4, 119.9],
+  [136.9, 123.5, 126, 132.2, 113.3, 97.7, 104.5, 121.7, 84.4, 110.2, 95.6, 59.3, 105.7, 71.9, 90.1],
+  [136.5, 98.8, 131, 128.1, 92, 98.7, 97.1, 76.8, 92.4, 127.8, 103.1, 104.4, 102.4, 92.1, 90.8],
+]
+
+// Who met whom: everyone plays everyone, then around again.
+const round = (week) => {
+  const others = [1, 2, 3, 4, 5, 6, 7].map((_, i, all) => all[(i + week - 1) % 7])
+  return [[0, others[0]], [others[1], others[6]], [others[2], others[5]], [others[3], others[4]]]
+}
+const earlier = Array.from({ length: 15 }, (_, i) => i + 1).flatMap((week) =>
+  round(week).map((pair) => {
+    const [home, away] = pair.map((t) => ({ teamId: t + 1, totalPoints: season[t][week - 1] }))
+    return { matchupPeriodId: week, home, away }
+  }),
+)
+
+// ESPN’s standard scoring: [stat, points, points for defenses if different].
+const scoringItems = [
+  [3, 0.04],
+  [4, 4],
+  [19, 2],
+  [20, -2],
+  [24, 0.1],
+  [25, 6],
+  [26, 2],
+  [42, 0.1],
+  [43, 6],
+  [44, 2],
+  [63, 6],
+  [72, -2],
+  [77, 4],
+  [80, 3],
+  [85, -1],
+  [86, 1],
+  [89, 0, {16:5}],
+  [90, 0, {16:4}],
+  [91, 0, {16:3}],
+  [92, 0, {16:1}],
+  [93, 6, {16:6}],
+  [95, 0, {16:2}],
+  [96, 0, {16:2}],
+  [97, 0, {16:2}],
+  [98, 0, {16:2}],
+  [99, 0, {16:1}],
+  [101, 6, {16:6}],
+  [102, 6, {16:6}],
+  [103, 6, {16:6}],
+  [104, 6, {16:6}],
+  [123, 0, {16:-1}],
+  [124, 0, {16:-3}],
+  [125, 0, {16:-5}],
+  [128, 0, {16:5}],
+  [129, 0, {16:3}],
+  [130, 0, {16:2}],
+  [132, 0, {16:-1}],
+  [133, 0, {16:-3}],
+  [134, 0, {16:-5}],
+  [135, 0, {16:-6}],
+  [136, 0, {16:-7}],
+  [198, 5],
+  [201, 6],
+  [206, 2, {16:2}],
+  [209, 1, {16:1}],
+].map(([statId, points, pointsOverrides]) => ({ statId, points, pointsOverrides }))
+
 function toEspn(team, index) {
   const entries = team.players.map(([id, fullName, defaultPositionId, proTeamId, projected, actual, lineupSlotId]) => {
     const own = { 1: [0], 2: [2, 23], 3: [4, 23], 4: [6, 23], 5: [17], 16: [16] }[defaultPositionId]
@@ -154,11 +228,11 @@ export const demo = {
     status: { currentMatchupPeriod: 16 },
     settings: {
       name: 'Sample league',
-      scoringSettings: { scoringType: 'H2H_POINTS' },
+      scoringSettings: { scoringType: 'H2H_POINTS', scoringItems },
       rosterSettings: { lineupSlotCounts: { 0: 1, 2: 2, 4: 2, 6: 1, 23: 1, 16: 1, 17: 1, 20: 5, 21: 1 } },
-      scheduleSettings: { matchupPeriodCount: 14, matchupPeriods: { 16: [16] } },
+      scheduleSettings: { matchupPeriodCount: 15, matchupPeriods: { 16: [16] } },
     },
     teams: teams.map((t, i) => ({ id: i + 1, name: t.name, points: t.points, record: { overall: { wins: t.wins, losses: 15 - t.wins, ties: 0 } } })),
-    schedule: [0, 2, 4, 6].map((i) => ({ matchupPeriodId: 16, home: toEspn(teams[i], i), away: toEspn(teams[i + 1], i + 1) })),
+    schedule: [...earlier, ...[0, 2, 4, 6].map((i) => ({ matchupPeriodId: 16, home: toEspn(teams[i], i), away: toEspn(teams[i + 1], i + 1) }))],
   },
 }

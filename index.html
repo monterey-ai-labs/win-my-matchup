@@ -4,11 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Win My Matchup</title>
-  <meta name="description" content="Bring in your ESPN fantasy football team, see your chance of winning this week, and get the lineup changes that raise it.">
+  <meta name="description" content="Bring in your ESPN fantasy football team and see what the app won’t tell you: your path to victory, the games that matter most, and whether your record is luck.">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23256b45'/><ellipse cx='16' cy='16' rx='11' ry='7' fill='%238a4a25' transform='rotate(-30 16 16)'/><path d='m11.500 18.600 9-5.200' stroke='%23fff' stroke-width='2'/></svg>">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;1,800&family=Barlow:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -18,32 +18,42 @@
   </header>
 
   <main id="connect">
-    <h2>Will you win this week?</h2>
-    <p class="lead">Bring in your ESPN fantasy football league to see your chance of winning, and the lineup changes that raise it.</p>
-    <ol>
-      <li>
-        <label for="league">Paste a link to your league</label>
-        <p>Any page of your league on ESPN works. So does the league number.</p>
-        <input id="league" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="fantasy.espn.com/football/team?leagueId=…">
+    <div class="stage">
+      <div class="crowd" id="crowd" aria-hidden="true"></div>
+
+      <section id="ask" class="ticket">
+        <h2>Will you win this week?</h2>
+        <p class="lead">Paste a link to your ESPN league. You’ll see your path to victory, the moves that help and the games to sweat.</p>
+        <label for="league">Link to any page of your league, or its number</label>
+        <input id="league" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="fantasy.espn.com/football/team?leagueId=…">
         <p id="league-note" class="note" role="status"></p>
-      </li>
-      <li id="step-copy" inert>
-        <label for="link">Open this link where you’re signed in to ESPN</label>
-        <p>Put it in a new tab and you’ll get a page of plain text. Select all of it and copy.</p>
         <div class="row">
-          <input id="link" type="text" readonly>
-          <button id="copy" type="button">Copy link</button>
+          <button id="go" type="button">Bring in my league</button>
+          <button id="sample" class="quiet" type="button">Try a sample</button>
         </div>
-      </li>
-      <li id="step-paste" inert>
-        <label for="data">Paste what you copied</label>
-        <p>It stays in this page and isn’t sent anywhere.</p>
-        <textarea id="data" rows="2" spellcheck="false" placeholder="Paste here"></textarea>
-        <p class="file">Saved it as a file instead? <label class="link">Choose the file<input id="file" type="file" accept=".json,.txt,application/json,text/plain"></label></p>
-        <p id="data-note" class="note" role="alert"></p>
-      </li>
-    </ol>
-    <p class="sample">No league handy? <button id="sample" class="link" type="button">Look at a sample matchup</button></p>
+        <button id="resume" class="resume" type="button" hidden></button>
+      </section>
+
+      <section id="carry" class="ticket" hidden>
+        <button id="back" class="link" type="button">Different league</button>
+        <h2 id="carry-title">Link copied. Two hops and you’re in.</h2>
+        <ol id="steps">
+          <li data-step="espn"><b>Open it in a new tab</b><span class="keys" data-keys="mod+T mod+V Enter"></span><span class="touch">Open a new tab where you’re signed in to ESPN, paste and go.</span></li>
+          <li data-step="copy"><b>Copy the whole page</b><span class="keys" data-keys="mod+A mod+C"></span><span class="touch">It’s a wall of text. Press and hold, Select all, Copy.</span></li>
+          <li data-step="paste"><b>Come back and paste</b><span class="keys" data-keys="mod+V"></span><span class="touch">Press and hold the box below, then Paste.</span></li>
+        </ol>
+        <textarea id="data" rows="1" spellcheck="false" aria-label="Paste your league here" placeholder="Paste here, or anywhere on this page"></textarea>
+        <p id="data-note" class="note bad" role="alert"></p>
+        <div class="row small">
+          <button id="copy" class="quiet" type="button">Copy the link again</button>
+          <label class="link">Use a saved file<input id="file" type="file" accept=".json,.txt,application/json,text/plain"></label>
+        </div>
+        <details><summary>See the link, and why it works this way</summary>
+          <input id="link" type="text" readonly aria-label="Your league’s data link">
+          <p>This page isn’t allowed to talk to ESPN, so you carry the data over. It never sees your ESPN login, and your league stays in this browser.</p>
+        </details>
+      </section>
+    </div>
   </main>
 
   <main id="pick" hidden>
@@ -51,8 +61,15 @@
     <ul id="teams"></ul>
   </main>
 
+  <main id="loading" hidden>
+    <div class="spinner" aria-hidden="true"><svg viewBox="-50 -36 100 72"><path class="leather" d="M-44 0C-26-32 26-32 44 0 26 32-26 32-44 0Z"/><path class="lace" d="M-17 0H17M-10-7V7M0-7V7M10-7V7"/></svg></div>
+    <p role="status">Playing your week 20,000 times</p>
+  </main>
+
   <main id="matchup" hidden></main>
 
+  <dialog id="card" aria-label="Player"></dialog>
+  <dialog id="credits" aria-label="Photo credits"></dialog>
   <script type="module" src="app.js"></script>
 </body>
 </html>
