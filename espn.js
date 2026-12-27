@@ -30,6 +30,41 @@ export function dataLink(league, season = seasonNow()) {
   return `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${season}/segments/0/leagues/${league}?view=mBoxscore&view=mTeam&view=mSettings`
 }
 
+// Only the parts of ESPN’s answer this page uses, small enough to keep in the
+// browser between visits.
+export function trim(data) {
+  const side = (s) => s && {
+    teamId: s.teamId, totalPoints: s.totalPoints, pointsByScoringPeriod: s.pointsByScoringPeriod,
+    ...(s.rosterForCurrentScoringPeriod && { rosterForCurrentScoringPeriod: { entries: (s.rosterForCurrentScoringPeriod.entries || []).map((e) => {
+      const p = e.playerPoolEntry?.player || {}
+      const stats = (p.stats || []).filter((x) => x.scoringPeriodId === data.scoringPeriodId && x.statSplitTypeId === 1)
+      return { lineupSlotId: e.lineupSlotId, playerPoolEntry: { player: {
+        id: p.id, fullName: p.fullName, defaultPositionId: p.defaultPositionId, proTeamId: p.proTeamId, eligibleSlots: p.eligibleSlots,
+        stats: stats.map(({ scoringPeriodId, statSourceId, statSplitTypeId, appliedTotal }) => ({ scoringPeriodId, statSourceId, statSplitTypeId, appliedTotal })),
+      } } }
+    }) } }),
+  }
+  const { name, scoringSettings: s, rosterSettings, scheduleSettings } = data.settings
+  return {
+    id: data.id, seasonId: data.seasonId, scoringPeriodId: data.scoringPeriodId, status: { currentMatchupPeriod: data.status.currentMatchupPeriod },
+    settings: {
+      name,
+      scoringSettings: { scoringType: s.scoringType, homeTeamBonus: s.homeTeamBonus, playoffHomeTeamBonus: s.playoffHomeTeamBonus, scoringItems: (s.scoringItems || []).map(({ statId, points, pointsOverrides }) => ({ statId, points, pointsOverrides })) },
+      rosterSettings: { lineupSlotCounts: rosterSettings.lineupSlotCounts },
+      scheduleSettings: { matchupPeriodCount: scheduleSettings.matchupPeriodCount, matchupPeriods: scheduleSettings.matchupPeriods },
+    },
+    teams: data.teams.map(({ id, name, location, nickname, abbrev, points, record }) => ({ id, name, location, nickname, abbrev, points, record: { overall: record?.overall && { wins: record.overall.wins, losses: record.overall.losses, ties: record.overall.ties } } })),
+    schedule: data.schedule.map((m) => ({ matchupPeriodId: m.matchupPeriodId, home: side(m.home), away: side(m.away) })),
+  }
+}
+
+// What a line of raw stats is worth under one league’s rules. Kickers and
+// defenses can have rules of their own, filed under their lineup slot.
+export function score(stats, position, scoring) {
+  const slot = { 5: 17 }[position] || position
+  return scoring.reduce((sum, rule) => sum + (stats[rule.statId] || 0) * (rule.pointsOverrides?.[slot] ?? rule.points ?? 0), 0)
+}
+
 function readPlayer(entry, season, week, now) {
   const p = entry.playerPoolEntry?.player || {}
   const stat = (source) => p.stats?.find((s) => s.scoringPeriodId === week && s.statSourceId === source && s.statSplitTypeId === 1)?.appliedTotal
@@ -63,15 +98,19 @@ function readPlayer(entry, season, week, now) {
     locked: minutes !== null ? minutes >= 0 : state === 'done',
     kickoff: game ? game[0] * 60000 : null,
     nflTeam: team?.name || '',
+    teamId: p.proTeamId,
+    opponentId: game ? game[1] : null,
+    home: Boolean(game && game[2]),
     opponent: game ? (game[2] ? 'vs ' : 'at ') + (nfl[game[1]]?.name || '') : '',
   }
 }
 
-export function readLeague(text, now = Date.now()) {
+// Turns pasted text into ESPN’s answer, or explains what went wrong.
+export function readData(text) {
   let data = text
   if (typeof text === 'string') {
     const start = text.search(/[[{]/)
-    if (start < 0) throw new Problem('That isn’t the league data. Open the link from step 2, select everything on that page and copy it.')
+    if (start < 0) throw new Problem('That isn’t the league data. Open the link, select everything on that page and copy it.')
     try {
       data = JSON.parse(text.slice(start).trim())
     } catch {
@@ -86,9 +125,13 @@ export function readLeague(text, now = Date.now()) {
         : 'ESPN couldn’t find that league. Check the league number, then open the new link.',
     )
   }
-  if (!data?.teams || !data.schedule || !data.settings) throw new Problem('That doesn’t have the whole league in it. Use the link from step 2.')
+  if (!data?.teams || !data.schedule || !data.settings) throw new Problem('That doesn’t have the whole league in it. Open the link this page gave you and copy everything on it.')
   if (!/^H2H.*POINTS$/.test(data.settings.scoringSettings?.scoringType || '')) throw new Problem('This only works for leagues where two teams play each other for points.')
+  return data
+}
 
+export function readLeague(text, now = Date.now()) {
+  const data = readData(text)
   const { scoringPeriodId: week, seasonId: season, settings } = data
   const period = data.status.currentMatchupPeriod
   const weeks = settings.scheduleSettings.matchupPeriods[period] || [week]
@@ -131,5 +174,63 @@ export function readLeague(text, now = Date.now()) {
     const points = data.teams.find((t) => t.id === team.id).points || 0
     team.average = weeksPlayed ? points / weeksPlayed : 100
   }
-  return { id: String(data.id ?? ''), name: settings.name, season, week, weeksLeft: weeks.filter((w) => w > week).length, longMatchup: weeks.length > 1, starting, teams, matchups, now }
+  const scoring = settings.scoringSettings.scoringItems || []
+  return { scoring, history: readHistory(data, period), id: String(data.id ?? ''), name: settings.name, season, week, weeksLeft: weeks.filter((w) => w > week).length, longMatchup: weeks.length > 1, starting, teams, matchups, now }
+}
+
+// Every finished week of the regular season: [{ week, scores: Map of team to
+// points, pairs: [[team, team]] }].
+function readHistory(data, period) {
+  const last = Math.min(period - 1, data.settings.scheduleSettings.matchupPeriodCount)
+  const weeks = []
+  for (let week = 1; week <= last; week++) {
+    const scores = new Map()
+    const pairs = []
+    for (const m of data.schedule) {
+      if (m.matchupPeriodId !== week) continue
+      for (const side of [m.home, m.away]) if (side && side.totalPoints > 0) scores.set(side.teamId, side.totalPoints)
+      if (m.home && m.away) pairs.push([m.home.teamId, m.away.teamId])
+    }
+    if (scores.size > 2) weeks.push({ week, scores, pairs })
+  }
+  return weeks
+}
+
+const ELIGIBLE = { 1: [0, 7], 2: [2, 3, 23, 7], 3: [4, 3, 5, 23, 7], 4: [6, 5, 23, 7], 5: [17], 16: [16] }
+const SITTING = ['OUT', 'INJURY_RESERVE', 'SUSPENSION', 'DOUBTFUL']
+
+// The players nobody in this league has, with projections worked out from the
+// league’s own scoring. pool is players.js.
+export function freeAgents(league, pool) {
+  if (pool.season !== league.season || !league.scoring.length) return []
+  const taken = new Set(league.teams.flatMap((t) => t.players.map((p) => p.id)))
+  return Object.entries(pool.players).flatMap(([key, p]) => {
+    const id = Number(key)
+    const line = p.ahead[league.week]
+    if (taken.has(id) || !line || SITTING.includes(p.status)) return []
+    const stat = { scoringPeriodId: league.week, statSourceId: 1, statSplitTypeId: 1, appliedTotal: score(line, p.position, league.scoring) }
+    const player = readPlayer({ lineupSlotId: BENCH, playerPoolEntry: { player: { id, fullName: p.name, defaultPositionId: p.position, proTeamId: p.team, eligibleSlots: ELIGIBLE[p.position], stats: [stat] } } }, league.season, league.week, league.now)
+    return player.locked || player.projected <= 0 ? [] : [{ ...player, free: true, owned: p.owned, next: nextWeek(id, league, pool) }]
+  }).sort((a, b) => b.projected - a.projected)
+}
+
+// What a player is projected for the week after this one, or null.
+export function nextWeek(id, league, pool) {
+  const p = pool.season === league.season && pool.players[id]
+  const line = p && p.ahead[league.week + 1]
+  return line && nfl[p.team]?.games[league.week + 1] ? score(line, p.position, league.scoring) : null
+}
+
+// A player’s last few finished weeks, scored the way this league scores.
+export function recentWeeks(id, league, pool) {
+  const p = pool.season === league.season && league.scoring.length && pool.players[id]
+  if (!p) return []
+  return p.recent.filter(([week]) => week < league.week).map(([week, actual, projected]) => ({
+    week,
+    actual: score(actual, p.position, league.scoring),
+    projected: score(projected, p.position, league.scoring),
+    carries: actual[23] || 0,
+    targets: actual[58] || 0,
+    passes: actual[0] || 0,
+  }))
 }
